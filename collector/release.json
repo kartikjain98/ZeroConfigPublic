@@ -1,0 +1,28 @@
+{
+  "comment": [
+    "The collector's released version. THE one place it is declared.",
+    "It used to be written out in five: the core, the Cloudflare deployer, the",
+    "credential function, the Akamai bundle manifest, and a doc comment. Four of",
+    "those would eventually disagree, and a version that cannot be trusted makes",
+    "every update check meaningless -- the check would be comparing two numbers",
+    "neither of which means anything.",
+    "",
+    "scripts/build-collector.ts reads this, stamps it into every built collector,",
+    "and generates both the module the edge functions import and the public",
+    "manifest customers' update checks read.",
+    "",
+    "Bump `version` for any change to the core or an adapter. Customers hold",
+    "builds we cannot redeploy, so this number is how they and we both find out",
+    "which code is actually running."
+  ],
+  "version": "1.0.0",
+  "released": "2026-11-23",
+  "notes": "First release. Cloudflare, Fastly, nginx, Akamai and Lambda@Edge targets.",
+  "targets": {
+    "cloudflare": { "injects": true, "verified": "live" },
+    "fastly": { "injects": true, "verified": "harness" },
+    "nginx": { "injects": true, "verified": "harness" },
+    "lambda-edge": { "injects": false, "verified": "harness" },
+    "akamai": { "injects": false, "verified": "docs" }
+  }
+}

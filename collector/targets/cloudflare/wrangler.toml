@@ -1,0 +1,20 @@
+# For deploying the collector by hand, rather than from the ZeroConfig setup
+# page. ZeroConfig's own deploy path uploads through the Workers API and does
+# not read this file.
+#
+# Replace both placeholders. `name` must be unique per domain: the cookie
+# domain is compiled into the client script, so two zones sharing one script
+# means one of them sets cookies for a host it is not under, and browsers
+# discard those silently. See the README.
+name = "zeroconfig-tracker-__DOMAIN_SLUG__"
+main = "index.js"
+
+# Pinned to what ZeroConfig deploys, so a hand-built worker and a one-click one
+# run on the same runtime semantics.
+compatibility_date = "2024-09-01"
+
+# The collector must see every request to decide which are its own; anything
+# that is not a collector path is returned to the origin untouched.
+[[routes]]
+pattern = "__DOMAIN__/*"
+zone_name = "__DOMAIN__"

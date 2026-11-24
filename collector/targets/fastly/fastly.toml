@@ -1,0 +1,48 @@
+# Fastly Compute service manifest for the ZeroConfig collector.
+#
+# Copy this next to your built collector and run `fastly compute publish`.
+# Two backends must exist, and the names here are the names the adapter uses:
+#
+#   origin             your own web server or current origin
+#   zeroconfig_router  the ZeroConfig ingestion endpoint
+#
+# Fastly does not permit an arbitrary outbound fetch, so a backend that is not
+# declared here means the collector cannot forward events at all.
+
+name = "zeroconfig-collector"
+description = "Same-origin conversion collection, forwarded server-side to the ad platforms."
+language = "javascript"
+manifest_version = 3
+
+[scripts]
+  build = "echo 'nothing to build: collector.js is prebuilt'"
+
+[local_server]
+
+  # `fastly compute serve` uses these. Point origin at anything you like for a
+  # local run; the router address is the real one, because the conformance test
+  # exercises a real signed round trip.
+  [local_server.backends]
+
+    [local_server.backends.origin]
+      url = "https://example.com"
+
+    [local_server.backends.zeroconfig_router]
+      # Replace with the host from the ingestion URL in your config.js. A
+      # placeholder left here resolves to nothing and every event is lost
+      # silently -- there is no error on the page and none in your logs.
+      url = "https://__INGESTION_HOST__"
+
+[setup]
+
+  [setup.backends]
+
+    [setup.backends.origin]
+      description = "Your own origin — where the site is served from today"
+      # Prompted for on `fastly compute publish`.
+
+    [setup.backends.zeroconfig_router]
+      description = "ZeroConfig ingestion endpoint"
+      # The host from the ingestion URL in your config.js, without the scheme.
+      address = "__INGESTION_HOST__"
+      port = 443

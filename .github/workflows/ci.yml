@@ -1,0 +1,56 @@
+# What has to hold for the collectors in dist/ to be trustworthy.
+#
+# The check that matters most is the drift check. dist/ is committed, because
+# the file you deploy should be readable without running a build -- and that
+# only means anything if it provably matches the source above it. A collector
+# is built by erasing types with the TypeScript compiler, so a TypeScript
+# upgrade can change what ships to customers' edges with nothing visible in a
+# diff of package.json.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # 22 or newer: the build and the tests run TypeScript directly with
+          # --experimental-strip-types.
+          node-version: "22"
+          cache: npm
+
+      - run: npm ci
+
+      - name: Types
+        run: npx tsc --noEmit
+
+      - name: The built collectors match their source
+        run: npm run check
+
+      - name: Every built collector parses
+        run: |
+          for f in collector/dist/*.js; do
+            cp "$f" "${f%.js}.mjs"
+            node --check "${f%.js}.mjs"
+            rm "${f%.js}.mjs"
+            echo "ok $f"
+          done
+
+      - name: Collector core
+        run: node --experimental-strip-types scripts/test-collector-core.ts
+
+      - name: Parity with the pre-refactor Cloudflare worker
+        run: node --experimental-strip-types scripts/test-collector-parity.ts
+
+      - name: nginx adapter
+        run: node scripts/test-collector-nginx.mjs
+
+      - name: Lambda@Edge adapter
+        run: node scripts/test-collector-lambda-edge.mjs

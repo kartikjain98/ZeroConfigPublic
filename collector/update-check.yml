@@ -1,0 +1,74 @@
+# Copy this into YOUR repository as .github/workflows/collector-update.yml
+#
+# It checks weekly whether a newer ZeroConfig collector has been published and,
+# if so, opens a pull request with the new build. Nothing is deployed: the PR
+# goes through whatever review you already have, and the collector is never
+# able to update itself.
+#
+# Set `target` below to your platform. If your collector file is not at
+# collector.js, set `file` too.
+name: ZeroConfig collector update
+
+on:
+  schedule:
+    - cron: "0 9 * * 1"
+  # So you can check without waiting a week.
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      TARGET: fastly # cloudflare | fastly | nginx | akamai | lambda-edge
+      FILE: collector.js
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Check for a newer collector
+        id: check
+        # Exit 1 means an update was written, 0 means up to date, 2 means the
+        # check failed or the local file has been edited. Only 2 should fail
+        # the run -- an available update is the thing we are looking for.
+        run: |
+          set +e
+          node update-collector.mjs --target="$TARGET" --file="$FILE" --write
+          code=$?
+          set -e
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          if [ "$code" -eq 2 ]; then exit 1; fi
+          if [ "$code" -eq 1 ]; then echo "updated=yes" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Open a pull request
+        if: steps.check.outputs.updated == 'yes'
+        uses: peter-evans/create-pull-request@v7
+        with:
+          branch: zeroconfig-collector-update
+          title: Update the ZeroConfig collector
+          commit-message: Update the ZeroConfig collector
+          labels: dependencies
+          body: |
+            A newer ZeroConfig collector has been published and this PR carries
+            the new build. Your config file is separate and was not touched.
+
+            **Before merging**, and again after deploying, run the conformance
+            test against the deployment:
+
+            ```
+            node test-collector-conformance.mjs https://your-site.example
+            ```
+
+            It never sends a conversion, so it is safe against production. The
+            check that matters most is the first one: a collector that accepts a
+            cross-origin post lets anyone forge conversions into your ad
+            accounts.
+
+            The contract the collector has to hold to is at
+            https://zer0config.com/guides/self-hosting

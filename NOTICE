@@ -1,0 +1,16 @@
+ZeroConfig collector
+Copyright (c) 2026 ZeroConfig
+
+This software is made available under the Elastic License 2.0 (ELv2). See the
+LICENSE file for the full terms.
+
+Source-available, not open source. You may read, run, modify and deploy this
+collector on your own infrastructure, including in production and including
+behind your own customers' traffic. You may not provide it to third parties as
+a hosted or managed service that gives them access to a substantial set of its
+functionality -- in plain terms: run it for yourself, do not resell it as a
+service.
+
+If you distribute a modified copy, ELv2 requires that it carry prominent
+notices saying you modified it, and that whoever receives it also receives
+these terms.

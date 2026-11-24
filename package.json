@@ -1,0 +1,21 @@
+{
+  "name": "zeroconfig-collector",
+  "version": "1.0.0",
+  "description": "The ZeroConfig collector: first-party conversion collection at the edge, for Cloudflare, Fastly, nginx, Akamai and AWS Lambda@Edge.",
+  "license": "Elastic-2.0",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node --experimental-strip-types scripts/build-collector.ts",
+    "check": "node --experimental-strip-types scripts/build-collector.ts --check",
+    "test": "node --experimental-strip-types scripts/test-collector-core.ts && node --experimental-strip-types scripts/test-collector-parity.ts && node scripts/test-collector-nginx.mjs && node scripts/test-collector-lambda-edge.mjs",
+    "conformance": "node scripts/test-collector-conformance.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.16.5",
+    "typescript": "^5.8.3"
+  }
+}

@@ -1,0 +1,52 @@
+# SAM template for the ZeroConfig collector on Lambda@Edge.
+#
+#   sam build && sam deploy --guided --region us-east-1
+#
+# us-east-1 is not a preference. Lambda@Edge functions must live there, and
+# CloudFront references a published version ARN, never $LATEST.
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: ZeroConfig collector (viewer-request trigger)
+
+Resources:
+  CollectorFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ./
+      Handler: collector.handler
+      Runtime: nodejs22.x
+      # A viewer-request trigger is capped at 5 seconds and 128 MB. The
+      # collector does one outbound call and almost no computation, so this is
+      # generous -- but the timeout is the ceiling on how long the ingestion
+      # endpoint may take before a visitor's beacon fails.
+      Timeout: 5
+      MemorySize: 128
+      # Deliberately no Environment block. Lambda@Edge does not support
+      # environment variables, which is why the config is compiled into the
+      # bundle instead.
+      AutoPublishAlias: live
+      Role: !GetAtt CollectorRole.Arn
+
+  CollectorRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              # Both principals are required. Without edgelambda, CloudFront
+              # refuses to associate the function.
+              Service:
+                - lambda.amazonaws.com
+                - edgelambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+
+Outputs:
+  VersionedArn:
+    Description: >-
+      The ARN to associate with your CloudFront cache behaviours. It must be a
+      versioned ARN; CloudFront rejects $LATEST.
+    Value: !Ref CollectorFunction.Version

@@ -1,0 +1,10 @@
+node_modules/
+
+# A deployed collector is this repository's dist file with your own config
+# concatenated in front of it. That config holds the credential that
+# authorises events for your account, so it must never be committed here.
+config.js
+collector.mjs
+*.local.js
+
+.DS_Store

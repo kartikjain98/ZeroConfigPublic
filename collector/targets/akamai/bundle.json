@@ -1,0 +1,9 @@
+{
+  "edgeworker-version": "1.0.0",
+  "description": "ZeroConfig collector — same-origin conversion collection, forwarded server-side to the ad platforms.",
+  "bundle-version": 1,
+  "api-version": "0.1",
+  "misc": {
+    "collector": "akamai/1.0.0"
+  }
+}
