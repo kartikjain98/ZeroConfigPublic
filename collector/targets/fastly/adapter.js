@@ -35,6 +35,7 @@ function toNeutral(request, url, bodyText, clientIp) {
   return {
     method: request.method,
     path: url.pathname,
+    query: url.search.slice(1),
     host: url.host,
     header: function (name) {
       return request.headers.get(name);
@@ -106,6 +107,11 @@ async function runDecision(decision, request) {
   }
 
   var originResponse = await fetch(request, { backend: ORIGIN_NAME });
+  // Set from here, not from the page: Safari caps a cookie written through
+  // document.cookie, and does not cap one sent as a header by the origin.
+  for (var i = 0; i < decision.setCookies.length; i++) {
+    originResponse.headers.append("Set-Cookie", decision.setCookies[i]);
+  }
   if (decision.injectIntoHead) {
     try {
       return injectIntoHead(originResponse, decision.injectIntoHead);

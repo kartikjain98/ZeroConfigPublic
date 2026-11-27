@@ -97,6 +97,16 @@ There is no `waitUntil` here and no fire-and-forget: njs ties promises to the re
 forward is awaited, so the visitor's beacon waits for a round trip to the ingestion endpoint. A
 slower beacon beats a lost conversion.
 
+## Click-id cookies and Safari's cap
+
+Safari caps the lifetime of a cookie written through `document.cookie` to a few days, so the 90-day
+cookie the browser script asks for is not a 90-day cookie. Attribution for anything with a sales
+cycle longer than that quietly degrades, with nothing reporting it.
+
+**On this platform the collector handles it.** nginx sets them with `add_header` from values the collector computes (`js_set`), because on this target njs never sees a page request. Both are in `nginx.conf` — if you merge your own config by hand, keep the four `js_set` lines and the `add_header Set-Cookie` lines together, or the cookies silently revert to being written by the page.
+
+A `Set-Cookie` from the site's own origin is not capped, and being in the request path is the only way to send one — which is what a collector can do and a tag cannot.
+
 ## Keep the credential out of the browser
 
 `signature` authorises events for your account; anyone holding it can post conversions that look
@@ -112,6 +122,17 @@ and a fork is not an ecosystem it tracks. So the check ships with the collector.
 node update-collector.mjs --target=nginx            # check
 node update-collector.mjs --target=nginx --write    # download the new build
 ```
+
+**Two versions, released separately.** The collector is this repository's build; the browser script
+it serves is a string inside your `config.js`, which we cannot rebuild for you. So a current
+collector can be serving a months-old script. Pass `--config=` and the check reports both:
+
+```
+node update-collector.mjs --target=nginx --config=config.js
+```
+
+A stale script is fixed in ZeroConfig, not here — **Setup**, then **Build my collector**, which
+gives you a new `config.js` carrying the current script. The collector file itself does not change.
 
 `collector/update-check.yml` is a workflow to copy into your own repository. It runs weekly and
 opens a pull request carrying the new build, so the change goes through whatever review you already

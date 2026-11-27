@@ -13,11 +13,20 @@
     "",
     "Bump `version` for any change to the core or an adapter. Customers hold",
     "builds we cannot redeploy, so this number is how they and we both find out",
-    "which code is actually running."
+    "which code is actually running.",
+    "",
+    "`clientScriptVersion` is the browser script's own SemVer, bumped for any",
+    "change to supabase/functions/_shared/client-script.ts. It is separate",
+    "because the two ship apart: the script is a string inside the customer's",
+    "config.js, so a self-hosted collector can be current while the script it",
+    "serves is months behind. Both are SemVer: patch for a fix that changes no",
+    "behaviour a page can observe, minor for added capture, major for a change",
+    "to what is collected or sent."
   ],
-  "version": "1.0.0",
+  "version": "1.2.0",
+  "clientScriptVersion": "1.1.0",
   "released": "2026-11-23",
-  "notes": "First release. Cloudflare, Fastly, nginx, Akamai and Lambda@Edge targets.",
+  "notes": "The collector sets click-id cookies from the server, so Safari's cap on cookies written by a page no longer shortens attribution. Cloudflare, Fastly and nginx only; Lambda@Edge and Akamai have no response to attach them to.",
   "targets": {
     "cloudflare": { "injects": true, "verified": "live" },
     "fastly": { "injects": true, "verified": "harness" },

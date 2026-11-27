@@ -50,6 +50,7 @@ function req(over: Partial<NeutralRequest> & { headers?: Record<string, string> 
   return {
     method: over.method ?? "GET",
     path: over.path ?? "/",
+    query: over.query ?? "",
     host: over.host ?? "shop.example.com",
     header: (name) => h[name.toLowerCase()] ?? null,
     bodyText: over.bodyText ?? null,
@@ -309,12 +310,108 @@ ok(
   "an overlong event name is clamped to 100",
 );
 
+// The browser script's version rides along on the event, because the collector
+// cannot know which script it is serving: the script is a string in its config
+// and the two are released separately.
+const versioned = buildEvent({ event_name: "Lead", script_version: "1.2.3" }, req({}));
+ok(versioned.script_version === "1.2.3", "the script version is forwarded");
+
+const noVersion = buildEvent({ event_name: "Lead" }, req({}));
+ok(
+  noVersion.script_version === null,
+  "a script that reports no version forwards null, not a guessed one",
+);
+
+// Clamped like every other page-supplied field. The router drops anything that
+// is not SemVer, but the collector must not forward an unbounded string in the
+// first place.
+const longVersion = buildEvent({ event_name: "Lead", script_version: "9".repeat(200) }, req({}));
+ok(
+  typeof longVersion.script_version === "string" && longVersion.script_version.length === 20,
+  "an overlong script version is clamped to 20",
+);
+
 // Meta's own pixel wins when both are present.
 const bothFbc = buildEvent(
   { event_name: "Lead" },
   req({ headers: { cookie: "_fbc=meta-own; _zc_fbc=ours" } }),
 );
 ok(bothFbc.fbc === "meta-own", "Meta's own _fbc wins over ours");
+
+// --- click-id cookies, set from the server ---------------------------------
+//
+// The point of these: Safari caps the lifetime of a cookie written through
+// document.cookie, so the 90 days the page asks for is not 90 days. A
+// Set-Cookie from the site's own origin is not capped that way, and only
+// something in the request path can send one.
+
+const landing = (query: string, cookieDomain: string | null = null) =>
+  decide(req({ path: "/offers", query }), { ...CONFIG, cookieDomain });
+
+{
+  const d = landing("gclid=abc123") as { action: "origin"; setCookies: string[] };
+  ok(d.action === "origin", "a landing page is still an origin decision");
+  ok(d.setCookies.length === 1, "one click id gives one cookie");
+  const c = d.setCookies[0]!;
+  ok(c.startsWith("_zc_gclid=abc123;"), "the cookie carries the click id");
+  ok(c.includes("Max-Age=7776000"), "90 days, as the page asked for");
+  ok(c.includes("SameSite=Lax") && c.includes("Secure"), "scoped and secure");
+  // Not HttpOnly: the script reads these back to fill hidden CRM fields.
+  // Server-SET is what defeats the cap; server-only would break capture.
+  ok(!c.includes("HttpOnly"), "readable by the page, which capture depends on");
+  ok(!c.includes("Domain="), "host-only when no cookie domain is configured");
+}
+
+{
+  const d = landing("gclid=abc123", ".example.com") as { setCookies: string[] };
+  ok(d.setCookies[0]!.endsWith("; Domain=.example.com"), "honours the configured scope");
+}
+
+{
+  const d = landing("fbclid=fb999") as { setCookies: string[] };
+  // Meta matches on fbc, not the bare fbclid.
+  ok(/^_zc_fbc=fb\.1\.\d+\.fb999;/.test(d.setCookies[0]!), "fbclid becomes fb.1.<click time>.<id>");
+}
+
+{
+  const d = landing("utm_source=x&gclid=g1&li_fat_id=l1&oppref=o1") as { setCookies: string[] };
+  ok(d.setCookies.length === 3, "every click id present is set, and nothing else");
+  ok(
+    d.setCookies.some((c) => c.startsWith("_zc_li_fat_id=l1")) &&
+      d.setCookies.some((c) => c.startsWith("_zc_oppref=o1")),
+    "LinkedIn and ChatGPT ids are read too",
+  );
+}
+
+{
+  const d = landing("") as { setCookies: string[] };
+  ok(d.setCookies.length === 0, "an ordinary page sets nothing");
+  const noMatch = landing("gclidx=abc&g=1") as { setCookies: string[] };
+  ok(noMatch.setCookies.length === 0, "a parameter that merely starts the same is not a click id");
+}
+
+// HEADER INJECTION. The value comes off a URL anyone can construct and is
+// about to be written into a response header on the customer's own domain. A
+// CR or LF would end the header and begin another.
+{
+  const crlf = landing("gclid=a%0D%0ASet-Cookie:%20admin=1") as { setCookies: string[] };
+  ok(crlf.setCookies.length === 0, "a percent-encoded CRLF is refused outright");
+
+  const raw = landing("gclid=a\r\nSet-Cookie: admin=1") as { setCookies: string[] };
+  ok(raw.setCookies.length === 0, "a literal CRLF is refused");
+
+  const semi = landing("gclid=a;Domain=evil.example") as { setCookies: string[] };
+  ok(semi.setCookies.length === 0, "a semicolon, which would add an attribute, is refused");
+
+  const quoted = landing('gclid=a"b') as { setCookies: string[] };
+  ok(quoted.setCookies.length === 0, "anything outside the allowlist is dropped, not cleaned");
+
+  const long = landing("gclid=" + "a".repeat(600)) as { setCookies: string[] };
+  ok(long.setCookies.length === 0, "an absurdly long value is refused");
+
+  const pct = landing("gclid=a%2Bb") as { setCookies: string[] };
+  ok(pct.setCookies.length === 1, "a normal percent-encoded value is kept as-is");
+}
 
 // --- streaming head injection ----------------------------------------------
 //

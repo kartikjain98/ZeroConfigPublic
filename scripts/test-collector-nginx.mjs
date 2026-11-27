@@ -59,7 +59,7 @@ globalThis.ngx = {
 };
 
 /** An njs request object, as js_content receives it. */
-function makeRequest({ uri, method = "GET", headers = {}, requestText }) {
+function makeRequest({ uri, method = "GET", headers = {}, requestText, args = "" }) {
   const lower = {};
   for (const [k, v] of Object.entries(headers)) lower[k.toLowerCase()] = v;
   const result = { status: null, body: null, headers: {}, redirectedTo: null };
@@ -79,6 +79,10 @@ function makeRequest({ uri, method = "GET", headers = {}, requestText }) {
       ),
       headersOut: result.headers,
       requestText,
+      // njs exposes nginx variables here. $args is the raw query string, and
+      // is undefined rather than "" when the URL carries none -- which is why
+      // the adapter reads it defensively.
+      variables: { args: args || undefined },
       remoteAddress: "203.0.113.4",
       return(status, body) {
         result.status = status;

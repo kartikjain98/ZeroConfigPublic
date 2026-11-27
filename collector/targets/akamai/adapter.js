@@ -63,6 +63,16 @@ function toNeutral(request, bodyText) {
   return {
     method: request.method,
     path: pathOf(request),
+    // request.query is the raw query string on EdgeWorkers.
+    //
+    // As on Lambda@Edge, the core will return click-id cookies and this
+    // adapter does not set them: onClientRequest has no response, and the
+    // response path here is responseProvider, which only runs for the
+    // collector's own paths. Setting them would need an onClientResponse
+    // handler enabled on the site's normal traffic -- a Property Manager
+    // change on every page, on the one target that has never been run. See
+    // the README.
+    query: request.query || "",
     host: request.host,
     header: function (name) {
       var value = request.getHeader(name);

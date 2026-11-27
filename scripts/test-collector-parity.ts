@@ -147,8 +147,14 @@ type Case = {
 
 const SAME_ORIGIN = { "sec-fetch-site": "same-origin" };
 
+/** Named, because a declared difference asserts against this case by name. */
+const LANDING_CASE = "landing page carrying a click id";
+
 const CASES: Case[] = [
   { name: "serves the client script", path: `/assets/js/${PREFIX}.js` },
+  // The biggest behavioural change from the frozen worker, and the reason the
+  // declared difference below exists.
+  { name: LANDING_CASE, path: "/offers?gclid=g-parity-1" },
   {
     name: "config relay, backend healthy",
     path: `/${PREFIX}/c`,
@@ -254,6 +260,8 @@ type Observed = {
   status: number;
   contentType: string | null;
   cacheControl: string | null;
+  /** Every Set-Cookie on the response, in order. */
+  setCookie: string[];
   body: string;
   outbound: Outbound[];
   injected: string[];
@@ -283,6 +291,9 @@ async function run(
     status: res.status,
     contentType: res.headers.get("content-type"),
     cacheControl: res.headers.get("cache-control"),
+    // getSetCookie keeps them separate; a plain get() would join them with
+    // commas and hide how many there are.
+    setCookie: typeof res.headers.getSetCookie === "function" ? res.headers.getSetCookie() : [],
     body: await res.text(),
     outbound: outbound.slice(),
     injected: injected.slice(),
@@ -310,7 +321,7 @@ const INTENTIONAL = [
       "collectors are held by customers now, so the router has to be able to tell " +
       "which wire format a build speaks. The legacy worker sent no such header.",
     /** Checks the new behaviour, then normalises it away for the comparison. */
-    reconcile(observed: Observed, isNew: boolean): string | null {
+    reconcile(observed: Observed, isNew: boolean, caseName: string): string | null {
       let problem: string | null = null;
       for (const call of observed.outbound) {
         const headers = call.headers as Record<string, string>;
@@ -322,6 +333,63 @@ const INTENTIONAL = [
           problem = "the frozen fixture should not send X-ZeroConfig-Api";
         }
         delete headers["X-ZeroConfig-Api"];
+      }
+      return problem;
+    },
+  },
+  {
+    what: "a landing page's click ids are set from the server",
+    why:
+      "a cookie written through document.cookie is capped to a few days by " +
+      "Safari, so the 90 days the page asks for is not 90 days. The legacy " +
+      "worker left this entirely to the page; the collector now sends a " +
+      "Set-Cookie on the landing response, which is not capped that way and " +
+      "which only something in the request path can do.",
+    reconcile(observed: Observed, isNew: boolean, caseName: string): string | null {
+      let problem: string | null = null;
+      const ours = observed.setCookie.filter((c) => c.startsWith("_zc_"));
+      // Asserted positively on the one case that lands with a click id.
+      // Tolerating an absence instead would let the cookies stop being set
+      // without a single test noticing -- which is the exact failure this
+      // feature exists to make impossible.
+      if (isNew && caseName === LANDING_CASE) {
+        if (ours.length !== 1) {
+          problem = `expected exactly one click-id cookie, got ${ours.length}`;
+        } else if (!ours[0]!.startsWith("_zc_gclid=g-parity-1;")) {
+          problem = `the cookie did not carry the click id: ${ours[0]}`;
+        } else if (!ours[0]!.includes("Max-Age=7776000")) {
+          problem = "the cookie was set without the 90-day lifetime";
+        }
+      }
+      if (!isNew && ours.length > 0) {
+        problem = "the frozen fixture should not set click-id cookies";
+      }
+      observed.setCookie = observed.setCookie.filter((c) => !c.startsWith("_zc_"));
+      return problem;
+    },
+  },
+  {
+    what: "the forwarded event carries the browser script's version",
+    why:
+      "the script is a string inside the customer's config, released apart from " +
+      "the collector, so a current collector can serve a months-old script. The " +
+      "legacy worker forwarded no such field and that staleness was invisible.",
+    reconcile(observed: Observed, isNew: boolean, caseName: string): string | null {
+      let problem: string | null = null;
+      for (const call of observed.outbound) {
+        // The harness records the forwarded body already parsed, so this reads
+        // the object rather than re-parsing a string.
+        const body = call.body as { event?: Record<string, unknown> } | null;
+        const event = body && typeof body === "object" ? body.event : undefined;
+        if (!event) continue;
+        const present = "script_version" in event;
+        if (isNew && !present) {
+          problem = "expected script_version on the forwarded event, and it was absent";
+        }
+        if (!isNew && present) {
+          problem = "the frozen fixture should not forward script_version";
+        }
+        delete event.script_version;
       }
       return problem;
     },
@@ -349,8 +417,8 @@ for (const c of CASES) {
   // Declared differences are verified and then normalised out, so the rest of
   // the response still has to match the legacy worker byte for byte.
   for (const difference of INTENTIONAL) {
-    const oldProblem = difference.reconcile(before, false);
-    const newProblem = difference.reconcile(after, true);
+    const oldProblem = difference.reconcile(before, false, c.name);
+    const newProblem = difference.reconcile(after, true, c.name);
     const problem = oldProblem ?? newProblem;
     if (problem) {
       failures++;

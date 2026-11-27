@@ -25,6 +25,10 @@ jobs:
     env:
       TARGET: fastly # cloudflare | fastly | nginx | akamai | lambda-edge
       FILE: collector.js
+      # Your config, so the check also reports when the browser script inside
+      # it has fallen behind. That one is fixed in ZeroConfig rather than here,
+      # and this file is never modified. Leave empty to skip the check.
+      CONFIG: config.js
     steps:
       - uses: actions/checkout@v4
 
@@ -34,17 +38,24 @@ jobs:
 
       - name: Check for a newer collector
         id: check
-        # Exit 1 means an update was written, 0 means up to date, 2 means the
-        # check failed or the local file has been edited. Only 2 should fail
-        # the run -- an available update is the thing we are looking for.
+        # Exit 1 means an update was written OR the browser script in your
+        # config is behind; 0 means everything is current; 2 means the check
+        # failed or the local file has been edited. Only 2 should fail the run
+        # -- an available update is the thing we are looking for.
         run: |
           set +e
-          node update-collector.mjs --target="$TARGET" --file="$FILE" --write
+          args=(--target="$TARGET" --file="$FILE" --write)
+          if [ -n "$CONFIG" ] && [ -f "$CONFIG" ]; then args+=(--config="$CONFIG"); fi
+          node update-collector.mjs "${args[@]}"
           code=$?
           set -e
           echo "code=$code" >> "$GITHUB_OUTPUT"
           if [ "$code" -eq 2 ]; then exit 1; fi
-          if [ "$code" -eq 1 ]; then echo "updated=yes" >> "$GITHUB_OUTPUT"; fi
+          # Exit 1 can mean "a new collector was written" or "your config's
+          # script is stale", and only the first produces a diff. Ask git
+          # rather than inferring it, or the PR step runs with nothing to
+          # commit and the real message is lost in a failed step.
+          if [ -n "$(git status --porcelain)" ]; then echo "updated=yes" >> "$GITHUB_OUTPUT"; fi
 
       - name: Open a pull request
         if: steps.check.outputs.updated == 'yes'

@@ -89,6 +89,16 @@ README is that path.
 - **`cf-connecting-ip`** — set by Cloudflare's edge and not spoofable by the client, unlike
   `X-Forwarded-For`. Nothing to configure and no trusted-proxy setting to get wrong.
 
+## Click-id cookies and Safari's cap
+
+Safari caps the lifetime of a cookie written through `document.cookie` to a few days, so the 90-day
+cookie the browser script asks for is not a 90-day cookie. Attribution for anything with a sales
+cycle longer than that quietly degrades, with nothing reporting it.
+
+**On this platform the collector handles it.** The collector sets them on the origin response, so Safari's cap on page-written cookies does not apply.
+
+A `Set-Cookie` from the site's own origin is not capped, and being in the request path is the only way to send one — which is what a collector can do and a tag cannot.
+
 ## Keep the credential out of the browser
 
 `signature` authorises events for your account; anyone holding it can post conversions that look
@@ -108,6 +118,17 @@ collector.
 node update-collector.mjs --target=cloudflare            # check
 node update-collector.mjs --target=cloudflare --write    # download the new build
 ```
+
+**Two versions, released separately.** The collector is this repository's build; the browser script
+it serves is a string inside your `config.js`, which we cannot rebuild for you. So a current
+collector can be serving a months-old script. Pass `--config=` and the check reports both:
+
+```
+node update-collector.mjs --target=cloudflare --config=config.js
+```
+
+A stale script is fixed in ZeroConfig, not here — **Setup**, then **Build my collector**, which
+gives you a new `config.js` carrying the current script. The collector file itself does not change.
 
 `collector/update-check.yml` is a workflow to copy into your own repository. It runs weekly and
 opens a pull request carrying the new build, so the change goes through whatever review you already

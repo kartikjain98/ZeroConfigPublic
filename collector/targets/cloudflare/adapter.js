@@ -24,6 +24,8 @@ function toNeutral(request, url, bodyText) {
   return {
     method: request.method,
     path: url.pathname,
+    // Without the leading "?", which is what the core expects.
+    query: url.search.slice(1),
     host: url.host,
     header: function (name) {
       return request.headers.get(name);
@@ -93,6 +95,15 @@ async function runDecision(decision, request, ctx) {
   // Not ours. Serve the customer's site, injecting the tag into <head> as the
   // response streams past.
   var response = await fetch(request);
+  // Click ids off the landing URL, set from here rather than by the page: a
+  // cookie written through document.cookie is capped to a few days by Safari,
+  // and one sent as a header from the site's own origin is not.
+  if (decision.setCookies.length) {
+    response = new Response(response.body, response);
+    for (var i = 0; i < decision.setCookies.length; i++) {
+      response.headers.append("Set-Cookie", decision.setCookies[i]);
+    }
+  }
   if (
     decision.injectIntoHead &&
     (response.headers.get("Content-Type") || "").includes("text/html")

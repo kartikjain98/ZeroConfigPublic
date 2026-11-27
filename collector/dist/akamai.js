@@ -4,9 +4,9 @@
 //   collector/targets/akamai/adapter.js
 // Run that script after changing either, or --check will fail.
 //
-// ZeroConfig collector akamai/1.0.0
+// ZeroConfig collector akamai/1.2.0
 
-const COLLECTOR_RELEASE = "akamai/1.0.0";
+const COLLECTOR_RELEASE = "akamai/1.2.0";
 
 import { createResponse } from "create-response";
 import { httpRequest } from "http-request";
@@ -193,6 +193,15 @@ function buildEvent(body, req) {
         user_data: { email: clamp(userData.email, 320), phone: clamp(userData.phone, 40) },
         custom_data: body.custom_data && typeof body.custom_data === "object" ? body.custom_data : {},
         consent: body.consent && typeof body.consent === "object" ? body.consent : null,
+        // The browser script's own version, as the script reports it.
+        //
+        // Passed through rather than asserted: the collector does not know which
+        // script it is serving, because the script is a string in its config and
+        // the two are released separately. A collector can therefore be current
+        // while the script it hands out is months old, and this is the only thing
+        // that makes that visible -- clamped, like every other browser-supplied
+        // field, since a page can send whatever it likes here.
+        script_version: clamp(body.script_version, 20),
         // The browser sends Sec-GPC on the request itself, so the opt-out is caught
         // even where the page script could not read navigator.globalPrivacyControl.
         gpc: req.header("sec-gpc") === "1",
@@ -209,6 +218,102 @@ function buildEvent(body, req) {
         client_ip: req.clientIp,
         user_agent: req.header("user-agent"),
     };
+}
+/**
+ * The click identifiers worth persisting, and the cookie each belongs in.
+ *
+ * Mirrors what the browser script reads back, so the two cannot disagree:
+ * the script fills hidden CRM fields from these same cookie names.
+ */
+const CLICK_IDS = [
+    { param: "gclid", cookie: "_zc_gclid" },
+    { param: "li_fat_id", cookie: "_zc_li_fat_id" },
+    // Meta matches on fbc, not the bare fbclid: fb.<subdomain>.<click time>.<id>.
+    { param: "fbclid", cookie: "_zc_fbc", fbc: true },
+    { param: "oppref", cookie: "_zc_oppref" },
+];
+/** 90 days, the same lifetime the browser script asks for. */
+const CLICK_ID_MAX_AGE = 7776000;
+/**
+ * Is this value safe to put in a Set-Cookie header?
+ *
+ * THE REASON THIS FUNCTION EXISTS
+ *
+ * The value comes from the query string of a URL anyone can construct, and it
+ * is about to be written into a response header. A value containing CR or LF
+ * would end the header and start another, letting a crafted link set any
+ * header -- including another Set-Cookie -- on a response from the customer's
+ * own domain. That is header injection, and the fact that the collector runs
+ * in front of the real site is exactly what would make it serious.
+ *
+ * So this is an allowlist, not an escape: unreserved URL characters plus the
+ * few separators real click ids use. Anything else means the value is dropped
+ * rather than cleaned, because a half-cleaned click id matches nothing anyway
+ * and silently dropping one costs a single conversion, while getting this
+ * wrong costs the customer's domain.
+ */
+function safeCookieValue(value) {
+    if (value.length === 0 || value.length > 512)
+        return false;
+    for (let i = 0; i < value.length; i++) {
+        const c = value.charCodeAt(i);
+        const ok = (c >= 48 && c <= 57) || // 0-9
+            (c >= 65 && c <= 90) || // A-Z
+            (c >= 97 && c <= 122) || // a-z
+            c === 45 || // -
+            c === 46 || // .
+            c === 95 || // _
+            c === 126 || // ~
+            c === 37; // % -- click ids arrive percent-encoded
+        if (!ok)
+            return false;
+    }
+    return true;
+}
+/** One value out of a raw query string, without needing URLSearchParams. */
+function queryParam(query, name) {
+    if (!query)
+        return null;
+    const parts = query.split("&");
+    for (const part of parts) {
+        const eq = part.indexOf("=");
+        if (eq === -1)
+            continue;
+        if (part.slice(0, eq) !== name)
+            continue;
+        // Deliberately NOT decoded. The value goes straight into a cookie, and
+        // the browser script reads it back with decodeURIComponent, which is what
+        // it already does for a cookie the page wrote. Decoding here and
+        // re-encoding there is two chances to disagree about a "+".
+        return part.slice(eq + 1);
+    }
+    return null;
+}
+/**
+ * The Set-Cookie values for whatever click identifiers are on this URL.
+ *
+ * Returns an empty array for every request that is not a landing with a click
+ * id, which is almost all of them.
+ */
+function clickIdCookies(query, cookieDomain, now) {
+    const out = [];
+    for (const entry of CLICK_IDS) {
+        const raw = queryParam(query, entry.param);
+        if (raw === null || !safeCookieValue(raw))
+            continue;
+        const value = entry.fbc ? "fb.1." + String(now) + "." + raw : raw;
+        out.push(entry.cookie +
+            "=" +
+            value +
+            "; Path=/; Max-Age=" +
+            String(CLICK_ID_MAX_AGE) +
+            "; SameSite=Lax; Secure" +
+            // Not HttpOnly, and that is not an oversight: the browser script reads
+            // these back to fill hidden CRM fields, so the page has to see them.
+            // Server-SET is what defeats the cap; server-only would break capture.
+            (cookieDomain ? "; Domain=" + cookieDomain : ""));
+    }
+    return out;
 }
 /**
  * The whole routing decision, for every platform.
@@ -297,6 +402,7 @@ function decide(req, config) {
     return {
         action: "origin",
         injectIntoHead: `<script src="${scriptPath}" async></script>`,
+        setCookies: clickIdCookies(req.query, config.cookieDomain, Date.now()),
     };
 }
 /**
@@ -463,6 +569,16 @@ function toNeutral(request, bodyText) {
   return {
     method: request.method,
     path: pathOf(request),
+    // request.query is the raw query string on EdgeWorkers.
+    //
+    // As on Lambda@Edge, the core will return click-id cookies and this
+    // adapter does not set them: onClientRequest has no response, and the
+    // response path here is responseProvider, which only runs for the
+    // collector's own paths. Setting them would need an onClientResponse
+    // handler enabled on the site's normal traffic -- a Property Manager
+    // change on every page, on the one target that has never been run. See
+    // the README.
+    query: request.query || "",
     host: request.host,
     header: function (name) {
       var value = request.getHeader(name);

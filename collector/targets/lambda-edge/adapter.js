@@ -73,6 +73,17 @@ function toNeutral(request) {
     method: request.method,
     // Already the path alone; querystring is a separate field.
     path: request.uri,
+    // CloudFront hands it over separately, already without the "?".
+    //
+    // The core will return click-id cookies to set from it, and THIS TARGET
+    // CANNOT SET THEM: a viewer-request trigger returns the request, not the
+    // response, so there is no response here to attach a header to. Passing
+    // the query anyway keeps the request shape identical across targets and
+    // keeps the decision in one place; the adapter simply ignores that part
+    // of it, which is also true of injectIntoHead on this platform. See the
+    // README -- a visitor arriving on Safari therefore keeps the capped
+    // cookie the page writes.
+    query: request.querystring || "",
     host: header("host") || "",
     header: header,
     bodyText: readBody(request),

@@ -4,6 +4,16 @@
  *
  *   node update-collector.mjs --target=fastly              # check only
  *   node update-collector.mjs --target=fastly --write      # download the new build
+ *   node update-collector.mjs --target=fastly --config=config.js
+ *
+ * THE TWO VERSIONS
+ *
+ * The collector and the browser script it serves are released separately,
+ * because the script is a string inside your config.js and we cannot rebuild
+ * that file for you. So a collector can be perfectly current while the script
+ * it hands to visitors is months old. Pass --config= and this checks that too;
+ * it never edits your config, it only says when the script in it has fallen
+ * behind.
  *
  * Exit codes, chosen so this is usable in CI:
  *   0  up to date
@@ -42,14 +52,17 @@ const flag = (name) => {
   return hit ? hit.slice(name.length + 3) : null;
 };
 const write = args.includes("--write");
+const configFile = flag("config");
 const target = flag("target");
 const file = flag("file") ?? (target ? `collector.js` : null);
 
 if (!target) {
-  console.error(`usage: node update-collector.mjs --target=<platform> [--file=collector.js] [--write]
+  console.error(`usage: node update-collector.mjs --target=<platform> [--file=collector.js]
+       [--config=config.js] [--write]
 
   --target=   cloudflare | fastly | nginx | akamai | lambda-edge
   --file=     the collector file in this repository (default: collector.js)
+  --config=   your config.js, to also check the browser script inside it
   --write     download and replace it when an update is available
 `);
   process.exit(2);
@@ -95,7 +108,51 @@ console.log(`ZeroConfig collector — ${target}`);
 console.log(`  installed  ${stamped ?? "unknown (no version stamp — an old build)"}`);
 console.log(`  published  ${release.version}  (${manifest.released})`);
 
+/**
+ * The browser script's version, read out of the config if we were given one.
+ *
+ * Reported but never acted on: updating it means rebuilding config.js in
+ * ZeroConfig, which only the account holder can do, and overwriting their
+ * config here would discard their credential and path prefix.
+ */
+let scriptBehind = false;
+if (configFile) {
+  const published = manifest.clientScript ?? null;
+  let config = null;
+  try {
+    config = readFileSync(configFile, "utf8");
+  } catch {
+    console.error(`  script     could not read ${configFile}`);
+  }
+  if (config !== null) {
+    // The property name, not a variable: terser mangles local names but
+    // leaves property names alone, so this is the form that survives in a
+    // deployed config.
+    //
+    // The quotes may be escaped. ZeroConfig emits config.js as
+    // `const CONFIG = ${JSON.stringify(...)}`, so the whole browser script is
+    // a JSON string and every quote inside it arrives as \". Matching only
+    // bare quotes finds the version in the script as written and never in the
+    // file a customer actually has.
+    const found = config.match(/script_version\s*:\s*\\?"(\d+\.\d+\.\d+)\\?"/)?.[1] ?? null;
+    scriptBehind = Boolean(found && published && found !== published);
+    console.log(
+      `  script     ${found ?? "unknown (a script built before versions were stamped)"}` +
+        (published ? `  (published ${published})` : ""),
+    );
+  }
+}
+
 if (localHash === release.sha256) {
+  if (scriptBehind) {
+    console.log(
+      "\nThe collector is up to date, but the browser script in your config is not.\n" +
+        "Rebuild the collector config in ZeroConfig (Setup, then Build my collector),\n" +
+        "replace your config.js with the new one, and redeploy. The collector file\n" +
+        "itself does not change, so nothing here needs downloading.",
+    );
+    process.exit(1);
+  }
   console.log("\nUp to date.");
   process.exit(0);
 }

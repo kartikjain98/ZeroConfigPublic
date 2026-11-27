@@ -44,6 +44,9 @@ function toNeutral(r, bodyText) {
     // r.uri is the normalised path with no query string, which is what the
     // core compares against.
     path: r.uri,
+    // Always "" in practice: the collector's own endpoints are reached with
+    // no query. Present so the request shape matches every other target's.
+    query: (r.variables && r.variables.args) || "",
     host: r.headersIn["Host"] || "",
     header: headerReader(r),
     bodyText: bodyText,
@@ -145,4 +148,49 @@ async function handler(r) {
   }
 }
 
-export default { handler };
+/**
+ * Click-id cookies, for nginx to add to the origin's response.
+ *
+ * WHY THIS IS NOT DONE IN THE HANDLER
+ *
+ * On this target nginx proxies normal page requests itself -- `location /`
+ * goes straight to the origin and njs is only reached on the four collector
+ * paths. So the handler never sees a landing request, and the one it does see
+ * ends in internalRedirect, after which response headers come from the named
+ * location rather than from here.
+ *
+ * nginx therefore asks for the values instead, through js_set, and adds them
+ * with add_header. One variable per possible click id because add_header
+ * emits a single value per directive, and Set-Cookie cannot be combined.
+ * nginx skips a header whose value is empty, so the unused ones cost nothing.
+ */
+function clickCookieAt(r, index) {
+  try {
+    // r.variables.args is the raw query string, or undefined when there is
+    // none. njs has no URLSearchParams worth relying on, which is why the
+    // core parses the string itself.
+    var args = (r.variables && r.variables.args) || "";
+    var cookies = clickIdCookies(args, CONFIG.cookieDomain, Date.now());
+    return cookies.length > index ? cookies[index] : "";
+  } catch (e) {
+    // A failure here must not stop the page being served. No cookie means a
+    // click id captured by the script instead, which is the old behaviour.
+    return "";
+  }
+}
+
+export default {
+  handler: handler,
+  clickCookie0: function (r) {
+    return clickCookieAt(r, 0);
+  },
+  clickCookie1: function (r) {
+    return clickCookieAt(r, 1);
+  },
+  clickCookie2: function (r) {
+    return clickCookieAt(r, 2);
+  },
+  clickCookie3: function (r) {
+    return clickCookieAt(r, 3);
+  },
+};

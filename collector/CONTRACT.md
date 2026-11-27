@@ -8,7 +8,7 @@ holds to these seven rules is supported, whatever it runs on, and a collector th
 not — even if we wrote it.
 
 That matters because we do not deploy your collector and cannot inspect it. "Supported" therefore
-has to mean *passes conformance*, or it means nothing. A hand-rolled Varnish module that passes is
+has to mean _passes conformance_, or it means nothing. A hand-rolled Varnish module that passes is
 as supportable as our own Fastly build; a platform nobody here has tried needs no blessing in
 advance. Run the test and see:
 
@@ -20,11 +20,11 @@ node scripts/test-collector-conformance.mjs https://your-site.example
 
 Three capabilities. Only two are required.
 
-| | Capability | Required |
-|---|---|---|
-| **A** | Rewrite HTML to add the script tag | No — put the tag in your template instead |
-| **B** | Answer requests on a path on the customer's own domain | **Yes** |
-| **C** | Make an outbound call carrying the account credential | **Yes** |
+|       | Capability                                             | Required                                  |
+| ----- | ------------------------------------------------------ | ----------------------------------------- |
+| **A** | Rewrite HTML to add the script tag                     | No — put the tag in your template instead |
+| **B** | Answer requests on a path on the customer's own domain | **Yes**                                   |
+| **C** | Make an outbound call carrying the account credential  | **Yes**                                   |
 
 B is the entire reason the product exists: a request to the customer's own origin is not a
 third-party request, so it is not dropped by the things that drop third-party requests. C is what
@@ -37,13 +37,13 @@ but will not answer a request on the customer's domain.
 
 All four live under a per-account random prefix.
 
-| Path | Method | Behaviour |
-|---|---|---|
-| `/assets/js/<prefix>.js` | GET | Serve the client script. Cache 300s. |
-| `/<prefix>/c` | GET | Forward `{"config":true}`, relay the reply. Cache 60s. Empty rules on any failure. |
-| `/<prefix>/e` | POST | Same-origin only. Shape the event, forward it, answer `202`. |
-| `/<prefix>/s` | POST | Same-origin only. Forward the captured message, answer `202`. |
-| anything else | any | The customer's own site, untouched. |
+| Path                     | Method | Behaviour                                                                          |
+| ------------------------ | ------ | ---------------------------------------------------------------------------------- |
+| `/assets/js/<prefix>.js` | GET    | Serve the client script. Cache 300s.                                               |
+| `/<prefix>/c`            | GET    | Forward `{"config":true}`, relay the reply. Cache 60s. Empty rules on any failure. |
+| `/<prefix>/e`            | POST   | Same-origin only. Shape the event, forward it, answer `202`.                       |
+| `/<prefix>/s`            | POST   | Same-origin only. Forward the captured message, answer `202`.                      |
+| anything else            | any    | The customer's own site, untouched.                                                |
 
 ## The seven rules
 
@@ -81,6 +81,25 @@ Scope them wrongly and **browsers discard the cookie without a word** — no con
 failed request, nothing in any log. Click-id capture simply stops. Supply the registrable domain
 explicitly; do not derive it from a hostname, which needs a public-suffix list to do correctly.
 
+**Set them from the server where the platform allows it.** Safari caps the lifetime of a cookie
+written through `document.cookie` to a few days, so the 90 days the browser script asks for is not
+90 days — and a B2B sales cycle is routinely longer than the cap. A `Set-Cookie` sent by the site's
+own origin is not capped that way. The core returns the values on the `origin` decision
+(`setCookies`); attach them to the response the visitor gets.
+
+Two consequences worth stating plainly:
+
+- **The cookie must stay readable by the page.** No `HttpOnly`: the browser script reads these back
+  to fill hidden CRM fields. It is being _set_ by the server that matters, not being hidden from
+  the page.
+- **The value comes off a URL anyone can construct.** It is written into a response header on the
+  customer's own domain, so a CR or LF in it would end that header and begin another. The core
+  drops any value outside a strict allowlist rather than escaping it; a collector that builds the
+  header itself must do the same.
+
+A platform with no response to attach a header to — a CloudFront viewer-request trigger, an Akamai
+`onClientRequest` — cannot do this, and should say so rather than appear to.
+
 ### 5. Fetch capture rules at runtime
 
 Ask `/<prefix>/c` for the account's element and plugin rules, and cache for 60 seconds. They live
@@ -108,12 +127,12 @@ guess. The second says which wire format you speak.
 These are read by the collector from headers and cookies, where a page cannot set them. That split
 is the reason a collector exists rather than the page posting directly.
 
-| Field | Source |
-|---|---|
-| `client_ip` | the platform's own value — `cf-connecting-ip`, `Fastly-Client-IP`, `True-Client-IP`, `request.clientIp`, `r.remoteAddress` |
-| `gpc` | `Sec-GPC: 1` on the request |
-| `gclid`, `fbc`, `fbp`, `li_fat_id`, `oppref`, `obref` | cookies |
-| `user_agent` | the request header |
+| Field                                                 | Source                                                                                                                     |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `client_ip`                                           | the platform's own value — `cf-connecting-ip`, `Fastly-Client-IP`, `True-Client-IP`, `request.clientIp`, `r.remoteAddress` |
+| `gpc`                                                 | `Sec-GPC: 1` on the request                                                                                                |
+| `gclid`, `fbc`, `fbp`, `li_fat_id`, `oppref`, `obref` | cookies                                                                                                                    |
+| `user_agent`                                          | the request header                                                                                                         |
 
 **`client_ip` is not cosmetic.** It feeds Meta's `client_ip_address`, Google's
 `landingPageDeviceInfo`, LinkedIn's user ids and OpenAI's user block. A collector reading the wrong

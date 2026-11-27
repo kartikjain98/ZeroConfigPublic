@@ -65,10 +65,22 @@ const APP = existsSync(join(ROOT, "public")) && existsSync(join(ROOT, "supabase"
  */
 const RELEASE = JSON.parse(readFileSync(join(ROOT, "collector", "release.json"), "utf8")) as {
   version: string;
+  clientScriptVersion: string;
   released: string;
   notes: string;
   targets: Record<string, { injects: boolean; verified: string }>;
 };
+
+/** Both numbers are SemVer, and a typo here would travel a long way. */
+const SEMVER = /^\d+\.\d+\.\d+$/;
+for (const [field, value] of [
+  ["version", RELEASE.version],
+  ["clientScriptVersion", RELEASE.clientScriptVersion],
+] as const) {
+  if (!SEMVER.test(value)) {
+    throw new Error(`collector/release.json: ${field} must be SemVer (x.y.z), got ${value}`);
+  }
+}
 
 /** One entry per platform. More land here as each target is built. */
 const TARGETS = [
@@ -255,6 +267,9 @@ emit(
   JSON.stringify(
     {
       version: RELEASE.version,
+      // The browser script's version, for a check that wants to tell a stale
+      // config.js from a stale collector. They are separate releases.
+      clientScript: RELEASE.clientScriptVersion,
       released: RELEASE.released,
       notes: RELEASE.notes,
       contract: "https://zer0config.com/guides/self-hosting",
@@ -279,17 +294,42 @@ emit(
   ) + "\n",
 );
 
+// The same two numbers for the app, which cannot import from
+// supabase/functions: that tree is Deno code deployed separately, and reaching
+// into it from the browser bundle would pull edge-function imports with it.
+// Generated rather than hand-copied, because a hand-copied version is the
+// thing release.json exists to stop.
+emit(
+  join(ROOT, "src", "lib", "collector-release.generated.ts"),
+  [
+    "// GENERATED -- do not edit. Run scripts/build-collector.ts.",
+    "//",
+    "// The published collector and browser-script versions, from",
+    "// collector/release.json. Used to tell a customer whether what they have",
+    "// deployed is current.",
+    "",
+    `export const COLLECTOR_RELEASE = ${JSON.stringify(RELEASE.version)};`,
+    `export const CLIENT_SCRIPT_VERSION = ${JSON.stringify(RELEASE.clientScriptVersion)};`,
+    "",
+  ].join("\n"),
+);
+
 // The version the edge functions report and stamp, from the same source.
 emit(
   join(ROOT, "supabase", "functions", "_shared", "collector-release.generated.ts"),
   [
     "// GENERATED -- do not edit. Run scripts/build-collector.ts.",
     "//",
-    "// The collector's released version, from collector/release.json. Imported",
-    "// rather than repeated so the version an event reports and the version a",
-    "// customer's update check compares against cannot drift apart.",
+    "// The released versions, from collector/release.json. Imported rather than",
+    "// repeated so the version an event reports and the version a customer's",
+    "// update check compares against cannot drift apart.",
+    "//",
+    "// Two numbers, because the collector and the browser script ship apart: the",
+    "// script is a string inside the customer's config.js, so a current collector",
+    "// can be serving a script months old.",
     "",
     `export const COLLECTOR_RELEASE = ${JSON.stringify(RELEASE.version)};`,
+    `export const CLIENT_SCRIPT_VERSION = ${JSON.stringify(RELEASE.clientScriptVersion)};`,
     "",
   ].join("\n"),
 );
